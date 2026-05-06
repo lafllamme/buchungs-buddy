@@ -1,0 +1,37 @@
+{
+  "name": "buchungs-buddy",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "test"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json",
+    "jobs": "tsx src/run-generate-jobs.ts",
+    "jobs:search": "tsx src/run-generate-search-jobs.ts",
+    "jobs:status": "tsx src/run-collection-status.ts",
+    "scan": "tsx src/run-travel-scan.ts",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "scan:sample": "tsx src/run-travel-scan-sample.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "devDependencies": {
+    "@antfu/eslint-config": "^8.2.0",
+    "@types/node": "^25.6.0",
+    "eslint": "^9.39.4",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.2"
+  }
+}

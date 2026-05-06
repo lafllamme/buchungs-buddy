@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.idea
+.vscode
+coverage
+dist
+node_modules
+output/chrome-mcp
+output/chrome-mcp-export.json
+output/collection-status.json
+output/date-matrix.json
+output/discovery-jobs.json
+output/discovery.json
+output/offers.json
+output/rejected-offers.json
+output/search-jobs.json
