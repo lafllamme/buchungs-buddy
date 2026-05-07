@@ -14,3 +14,6 @@ output/discovery.json
 output/offers.json
 output/rejected-offers.json
 output/search-jobs.json
+output/search-job-urls.json
+output/search-page-jobs.json
+output/search-page-jobs-missing.json

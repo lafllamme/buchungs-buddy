@@ -16,4 +16,5 @@ Dieses Verzeichnis ist bewusst in kleine, agentenfreundliche Bausteine aufgeteil
 
 ## Betrieb
 - [Runbook (MVP)](./runbook.md)
+- Operator-Ablauf (env → Jobs → MCP-Exports → Scan): Repo-Skill [`skills/travel-deal-collector/SKILL.md`](../skills/travel-deal-collector/SKILL.md)
 - [Erweiterungsplan nach MVP](./roadmap.md)

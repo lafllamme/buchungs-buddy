@@ -1,6 +1,6 @@
 import { config as loadDotenv } from 'dotenv'
 import process from 'node:process'
-import type { EnvConfig } from '../types/travel-offer.js'
+import type { DestinationSeed, EnvConfig } from '../types/travel-offer.js'
 
 loadDotenv({ quiet: true })
 
@@ -23,6 +23,23 @@ function parseInteger(env: Record<string, string | undefined>, key: string): num
   if (Number.isNaN(value)) {
     throw new TypeError(`Invalid integer env var: ${key}`)
   }
+  return value
+}
+
+/**
+ * Parses an optional integer environment variable.
+ */
+function parseOptionalInteger(env: Record<string, string | undefined>, key: string): number | undefined {
+  const raw = env[key]?.trim()
+  if (!raw) {
+    return undefined
+  }
+
+  const value = Number.parseInt(raw, 10)
+  if (Number.isNaN(value)) {
+    throw new TypeError(`Invalid integer env var: ${key}`)
+  }
+
   return value
 }
 
@@ -68,6 +85,60 @@ function parseSort(value: string): 'price_asc' | 'recommended' {
 }
 
 /**
+ * Parses optional destination seeds from `LM_DESTINATION_TAGS`.
+ *
+ * Format:
+ * - `GR,ES` (country-level "all" searches)
+ * - `GR:TAG_CRETA,GR:TAG_RODI,ES:TAG_MALLORCA` (explicit tag targets)
+ */
+function parseDestinationSeeds(
+  env: Record<string, string | undefined>,
+  countryCodes: string[],
+): DestinationSeed[] {
+  const raw = env.LM_DESTINATION_TAGS?.trim()
+  if (!raw) {
+    return countryCodes.map(countryCode => ({
+      countryCode,
+      destination: countryCode,
+    }))
+  }
+
+  const seeds: DestinationSeed[] = raw
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [left, right] = entry.split(':').map(part => part.trim().toUpperCase())
+      if (right) {
+        if (!left) {
+          throw new TypeError(`Invalid LM_DESTINATION_TAGS entry: ${entry}`)
+        }
+        return {
+          countryCode: left,
+          destination: right,
+        }
+      }
+
+      return {
+        countryCode: left,
+        destination: left,
+      }
+    })
+
+  if (seeds.length === 0) {
+    throw new TypeError('LM_DESTINATION_TAGS must include at least one destination')
+  }
+
+  const uniqueByKey = new Map<string, DestinationSeed>()
+  for (const seed of seeds) {
+    const key = `${seed.countryCode}|${seed.destination}`
+    uniqueByKey.set(key, seed)
+  }
+
+  return [...uniqueByKey.values()]
+}
+
+/**
  * Loads, validates, and normalizes the collector runtime configuration from `.env`.
  */
 export function loadEnvConfig(env: Record<string, string | undefined> = process.env): EnvConfig {
@@ -91,13 +162,25 @@ export function loadEnvConfig(env: Record<string, string | undefined> = process.
     throw new TypeError('LM_NIGHTS_CANDIDATES must include at least one value inside LM_MIN_NIGHTS..LM_MAX_NIGHTS')
   }
 
+  const countryCodes = parseCsv(env, 'LM_COUNTRY_CODES')
+  const maxOffersLegacy = parseOptionalInteger(env, 'LM_MAX_OFFERS')
+  const maxOverallOffers = parseOptionalInteger(env, 'LM_MAX_OVERALL_OFFERS') ?? maxOffersLegacy
+  if (maxOverallOffers == null) {
+    throw new TypeError('Missing required env var: LM_MAX_OVERALL_OFFERS (or legacy LM_MAX_OFFERS)')
+  }
+
+  const maxSearchOffers = parseOptionalInteger(env, 'LM_MAX_SEARCH_OFFERS') ?? maxOverallOffers
+  const preferredStart = requireEnv(env, 'LM_PREFERRED_START')
+  const preferredEnd = requireEnv(env, 'LM_PREFERRED_END')
+
   return {
     origin: requireEnv(env, 'LM_ORIGIN').toUpperCase(),
-    countryCodes: parseCsv(env, 'LM_COUNTRY_CODES'),
-    vacationStart: requireEnv(env, 'LM_VACATION_START'),
-    vacationEnd: requireEnv(env, 'LM_VACATION_END'),
-    preferredStart: requireEnv(env, 'LM_PREFERRED_START'),
-    preferredEnd: requireEnv(env, 'LM_PREFERRED_END'),
+    countryCodes,
+    destinationSeeds: parseDestinationSeeds(env, countryCodes),
+    vacationStart: env.LM_VACATION_START?.trim() || preferredStart,
+    vacationEnd: env.LM_VACATION_END?.trim() || preferredEnd,
+    preferredStart,
+    preferredEnd,
     minNights,
     maxNights,
     nightCandidates,
@@ -106,7 +189,8 @@ export function loadEnvConfig(env: Record<string, string | undefined> = process.
     maxPricePerPerson: parseInteger(env, 'LM_MAX_PRICE_PER_PERSON'),
     searchMode: 'DP',
     sort: parseSort(requireEnv(env, 'LM_SORT')),
-    maxOffers: parseInteger(env, 'LM_MAX_OFFERS'),
+    maxOffers: maxOverallOffers,
+    maxSearchOffers,
     maxRawCardsPerSearch: parseInteger(env, 'LM_MAX_RAW_CARDS_PER_SEARCH'),
     seed: requireEnv(env, 'LM_SEED'),
     source: 'csw',

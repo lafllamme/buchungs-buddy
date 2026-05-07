@@ -1,12 +1,15 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { discoveryJobs, generateSearchJobsFromDiscoveryExports, scanMeta } from './config/search-profiles.js'
+import { logSkillNextSteps, pipelineLogger } from './cli/pipeline-log.js'
+import { scanMeta, searchJobs } from './config/search-profiles.js'
 import { collectLastminuteOffersFromChromeMcpSearchExports } from './collectors/lastminute-playwright-collector.js'
+import { parseSearchJobFromLastminuteUrl } from './collectors/lastminute-url-parser.js'
+import { normalizeSearchJob } from './collectors/search-job.js'
 import { writeJsonFile, writeOffersJson } from './output/write-json.js'
 import { runtimeParams } from './config/runtime-params.js'
 import type {
-  ChromeMcpDiscoveryExport,
+  ChromeMcpSearchCardExport,
   ChromeMcpSearchExport,
   SearchJob,
 } from './types/travel-offer.js'
@@ -40,19 +43,115 @@ function sortSearchJobs(jobs: SearchJob[]): SearchJob[] {
 }
 
 /**
+ * Merges legacy single-file exports (`chrome-mcp-export.json`) that store `searchUrl` + `cards` without a `job`.
+ */
+async function loadStandaloneSearchExports(
+  exportRoot: string,
+): Promise<{ exports: ChromeMcpSearchExport[], usedFallbackCountryCode: boolean }> {
+  const candidatePaths = [
+    join(dirname(exportRoot), 'chrome-mcp-export.json'),
+    join(exportRoot, 'chrome-mcp-export.json'),
+  ]
+
+  const exports: ChromeMcpSearchExport[] = []
+  let usedFallbackCountryCode = false
+
+  for (const filePath of candidatePaths) {
+    let raw: string
+    try {
+      raw = await readFile(filePath, 'utf-8')
+    } catch {
+      continue
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      pipelineLogger.warn(`Skipping invalid JSON (standalone export): ${filePath}`)
+      continue
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      continue
+    }
+
+    const record = parsed as Record<string, unknown>
+    const cardsRaw = record.cards
+    if (!Array.isArray(cardsRaw) || cardsRaw.length === 0) {
+      continue
+    }
+
+    const cards = cardsRaw as ChromeMcpSearchCardExport[]
+
+    let job: SearchJob | undefined
+    if (record.job != null && typeof record.job === 'object') {
+      job = normalizeSearchJob(record.job as SearchJob)
+    }
+    else if (typeof record.searchUrl === 'string') {
+      const parsedJob = parseSearchJobFromLastminuteUrl(record.searchUrl, {
+        rooms: runtimeParams.rooms,
+        seed: runtimeParams.seed,
+        bfSubSource: runtimeParams.bfSubSource,
+        businessProfileId: runtimeParams.businessProfileId,
+        source: runtimeParams.source,
+        sort: runtimeParams.sort,
+        fallbackCountryCode: runtimeParams.countryCodes[0] ?? 'ES',
+      }, [])
+
+      if (parsedJob != null) {
+        job = normalizeSearchJob(parsedJob.job)
+        if (!parsedJob.resolvedCountryFromDiscovery) {
+          usedFallbackCountryCode = true
+        }
+      }
+    }
+
+    if (job == null) {
+      pipelineLogger.warn(`Standalone export missing usable job/searchUrl: ${filePath}`)
+      continue
+    }
+
+    exports.push({
+      job,
+      cards,
+      pagination: record.pagination == null || typeof record.pagination !== 'object'
+        ? null
+        : record.pagination as ChromeMcpSearchExport['pagination'],
+      stopReason: record.stopReason == null
+        ? null
+        : record.stopReason as ChromeMcpSearchExport['stopReason'],
+    })
+  }
+
+  return { exports, usedFallbackCountryCode }
+}
+
+/**
  * Aggregates Chrome-MCP discovery/search exports and writes the normalized output artifacts.
  */
 async function run(): Promise<void> {
   const exportRoot = process.env.CHROME_MCP_EXPORT_DIR ?? 'output/chrome-mcp'
-  const discoveryDir = join(exportRoot, 'discovery')
   const searchDir = join(exportRoot, 'search')
+  const includeStandalone = process.env.CHROME_MCP_INCLUDE_STANDALONE === '1'
 
-  const discoveryExports = await readJsonFiles<ChromeMcpDiscoveryExport>(discoveryDir)
   const searchExports = await readJsonFiles<ChromeMcpSearchExport>(searchDir)
+  const { exports: standaloneExports, usedFallbackCountryCode } = includeStandalone
+    ? await loadStandaloneSearchExports(exportRoot)
+    : { exports: [], usedFallbackCountryCode: false }
 
-  const searchJobs = sortSearchJobs(generateSearchJobsFromDiscoveryExports(discoveryExports, runtimeParams))
-  const collectResult = collectLastminuteOffersFromChromeMcpSearchExports(searchExports, {
+  const normalizedSearchExports = [
+    ...searchExports.map(item => ({
+      ...item,
+      job: normalizeSearchJob(item.job),
+    })),
+    ...standaloneExports,
+  ]
+
+  const sortedSearchJobs = sortSearchJobs([...searchJobs])
+  const collectResult = collectLastminuteOffersFromChromeMcpSearchExports(normalizedSearchExports, {
     maxRawCardsPerSearch: runtimeParams.maxRawCardsPerSearch,
+    maxSearchOffers: runtimeParams.maxSearchOffers,
     maxPricePerPerson: scanMeta.maxPricePerPerson,
     maxPriceTotal: scanMeta.maxTotalPrice,
     minNights: scanMeta.minNights,
@@ -60,18 +159,36 @@ async function run(): Promise<void> {
     maxOffers: scanMeta.maxOffers,
   })
 
+  const rawCardRows = normalizedSearchExports.reduce((acc, item) => acc + (item.cards ?? []).length, 0)
+  const aggregatedAt = new Date().toISOString()
+
   await writeJsonFile('output/discovery.json', {
-    discoveryJobs,
-    discoveryExports,
-    generatedSearchJobs: searchJobs,
+    discoveryJobs: [],
+    discoveryExports: [],
+    generatedSearchJobs: sortedSearchJobs,
   })
   await writeJsonFile('output/rejected-offers.json', collectResult.rejectedOffers)
-  await writeOffersJson('output/offers.json', scanMeta, collectResult.offers)
+  await writeOffersJson('output/offers.json', scanMeta, collectResult.offers, {
+    aggregatedAt,
+    chromeMcpExportDir: exportRoot,
+    discoveryJsonFiles: 0,
+    searchJsonFiles: searchExports.length,
+    standaloneSearchExports: standaloneExports.length,
+    rawCardRows,
+    rejectedRows: collectResult.rejectedOffers.length,
+    offersWritten: collectResult.offers.length,
+    usedFallbackCountryCode,
+  })
 
-  console.log(`Scan done (chrome-mcp exports). Offers collected: ${collectResult.offers.length}`)
+  pipelineLogger.info(
+    `Local exports only (no live browser): ${collectResult.offers.length} offers (cap ${scanMeta.maxOffers}), `
+    + `${searchExports.length} search JSON + ${standaloneExports.length} standalone, `
+    + `${rawCardRows} raw cards, ${collectResult.rejectedOffers.length} rejected rows.`,
+  )
+  logSkillNextSteps('scan')
 }
 
 run().catch((error: unknown) => {
-  console.error('Scan failed', error)
+  pipelineLogger.error('Scan failed', error)
   process.exit(1)
 })

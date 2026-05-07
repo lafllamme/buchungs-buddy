@@ -1,18 +1,12 @@
 import process from 'node:process'
 import { basename, join } from 'node:path'
+import { pipelineLogger } from './cli/pipeline-log.js'
 import { readdir, readFile } from 'node:fs/promises'
-import { discoveryJobs, generateSearchJobsFromDiscoveryExports } from './config/search-profiles.js'
-import { runtimeParams } from './config/runtime-params.js'
+import { searchJobs } from './config/search-profiles.js'
 import { writeJsonFile } from './output/write-json.js'
-import type { ChromeMcpDiscoveryExport, ChromeMcpSearchExport, DiscoveryJob, SearchJob } from './types/travel-offer.js'
-
-function jobKey(job: Pick<DiscoveryJob, 'countryCode' | 'origin' | 'destination' | 'dateFrom' | 'dateTo'>): string {
-  return [job.countryCode, job.origin, job.destination, job.dateFrom, job.dateTo].join('|')
-}
-
-function searchJobKey(job: Pick<SearchJob, 'countryCode' | 'origin' | 'destination' | 'dateFrom' | 'dateTo'>): string {
-  return [job.countryCode, job.origin, job.destination, job.dateFrom, job.dateTo].join('|')
-}
+import { normalizeSearchJob, searchJobPageKey } from './collectors/search-job.js'
+import { findMissingSearchPages, generateSearchPageJobs } from './pagination/search-pagination.js'
+import type { ChromeMcpSearchExport } from './types/travel-offer.js'
 
 /**
  * Loads every JSON file from a directory and returns parsed payloads with their source file names.
@@ -31,51 +25,50 @@ async function readJsonFiles<T>(directoryPath: string): Promise<Array<{ fileName
 }
 
 /**
- * Summarizes which discovery and search jobs are already covered by local Chrome-MCP exports.
+ * Summarizes which expected search pages are covered by local Chrome-MCP exports.
  */
 async function run(): Promise<void> {
   const exportRoot = process.env.CHROME_MCP_EXPORT_DIR ?? 'output/chrome-mcp'
-  const discoveryDir = join(exportRoot, 'discovery')
   const searchDir = join(exportRoot, 'search')
-
-  const discoveryExports = await readJsonFiles<ChromeMcpDiscoveryExport>(discoveryDir)
   const searchExports = await readJsonFiles<ChromeMcpSearchExport>(searchDir)
-
-  const completedDiscovery = new Set(discoveryExports.map(item => jobKey(item.payload.job)))
-  const missingDiscoveryJobs = discoveryJobs.filter(job => !completedDiscovery.has(jobKey(job)))
-  const generatedSearchJobs = generateSearchJobsFromDiscoveryExports(discoveryExports.map(item => item.payload), runtimeParams)
-  const completedSearch = new Set(searchExports.map(item => searchJobKey(item.payload.job)))
-  const missingSearchJobs = generatedSearchJobs.filter(job => !completedSearch.has(searchJobKey(job)))
+  const generatedSearchPages = generateSearchPageJobs(searchJobs, searchExports.map(item => item.payload))
+  const missingSearchPages = findMissingSearchPages(generatedSearchPages, searchExports.map(item => item.payload))
+  const pageExports = searchExports.map((item) => {
+    const normalizedJob = normalizeSearchJob(item.payload.job)
+    return {
+      ...item,
+      normalizedJob,
+    }
+  })
+  const coveredPageKeys = new Set(pageExports.map(item => searchJobPageKey(item.normalizedJob)))
 
   const payload = {
     exportRoot,
     summary: {
-      discoveryJobsTotal: discoveryJobs.length,
-      discoveryExportsTotal: discoveryExports.length,
-      discoveryJobsMissing: missingDiscoveryJobs.length,
-      generatedSearchJobsTotal: generatedSearchJobs.length,
+      searchBaseJobsTotal: searchJobs.length,
+      generatedSearchPagesTotal: generatedSearchPages.length,
       searchExportsTotal: searchExports.length,
-      searchJobsMissing: missingSearchJobs.length,
+      searchPagesCovered: coveredPageKeys.size,
+      searchPagesMissing: missingSearchPages.length,
     },
-    discoveryExports: discoveryExports.map(item => ({
+    searchExports: pageExports.map(item => ({
       fileName: basename(item.fileName),
-      job: item.payload.job,
-      discoveredDestinations: item.payload.discoveredDestinations.length,
+      job: item.normalizedJob,
+      page: item.normalizedJob.page,
+      cards: (item.payload.cards ?? []).length,
+      stopReason: item.payload.stopReason ?? null,
     })),
-    searchExports: searchExports.map(item => ({
-      fileName: basename(item.fileName),
-      job: item.payload.job,
-      cards: item.payload.cards.length,
-    })),
-    missingDiscoveryJobs,
-    missingSearchJobs,
+    missingSearchPages,
+    missingSearchJobs: missingSearchPages,
   }
 
   await writeJsonFile('output/collection-status.json', payload)
-  console.log(`Collection status written. Missing discovery: ${missingDiscoveryJobs.length}, missing search: ${missingSearchJobs.length}`)
+  pipelineLogger.success(
+    `Collection status → output/collection-status.json · missing search pages: ${missingSearchPages.length}`,
+  )
 }
 
 run().catch((error: unknown) => {
-  console.error('Collection status failed', error)
+  pipelineLogger.error('Collection status failed', error)
   process.exit(1)
 })

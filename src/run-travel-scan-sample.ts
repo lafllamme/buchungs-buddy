@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { pipelineLogger } from './cli/pipeline-log.js'
 import { scanMeta } from './config/search-profiles.js'
 import { normalizeLastminuteOffer } from './normalizers/normalize-lastminute-offer.js'
 import { writeOffersJson } from './output/write-json.js'
@@ -50,6 +51,7 @@ async function run(): Promise<void> {
     countryCode: 'GR',
     origin: scanMeta.origin,
     destination: 'TAG_CRETA',
+    page: 1,
     dateFrom: scanMeta.preferredStart,
     dateTo: scanMeta.preferredEnd,
     adults: scanMeta.adults,
@@ -73,10 +75,10 @@ async function run(): Promise<void> {
   })
 
   await writeOffersJson('output/offers.sample.json', scanMeta, offers.sort((a, b) => b.score - a.score))
-  console.log(`Sample scan done. Offers collected: ${offers.length}`)
+  pipelineLogger.success(`Sample scan done. Offers collected: ${offers.length}`)
 }
 
 run().catch((error: unknown) => {
-  console.error('Sample scan failed', error)
+  pipelineLogger.error('Sample scan failed', error)
   process.exit(1)
 })

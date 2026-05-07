@@ -6,6 +6,7 @@ const job: SearchJob = {
   countryCode: 'ES',
   origin: 'CGN',
   destination: 'TAG_TENERIFE',
+  page: 1,
   dateFrom: '2026-06-05',
   dateTo: '2026-06-15',
   adults: 2,

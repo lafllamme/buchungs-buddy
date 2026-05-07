@@ -9,5 +9,5 @@
 - Top-20 Gesamtranking über alle Suchprofile
 
 ## Phase 3
-- Notion Writer ergänzen
+- Notion Writer ergänzen — siehe `npm run push:notion`, `src/run-push-notion.ts`, `docs/runbook.md` (Notion)
 - Retry/Backoff und erweiterte Selektor-Fallbacks

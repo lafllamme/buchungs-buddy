@@ -12,8 +12,12 @@
     "build": "tsc -p tsconfig.json",
     "jobs": "tsx src/run-generate-jobs.ts",
     "jobs:search": "tsx src/run-generate-search-jobs.ts",
+    "jobs:search-pages": "tsx src/run-generate-search-page-jobs.ts",
     "jobs:status": "tsx src/run-collection-status.ts",
     "scan": "tsx src/run-travel-scan.ts",
+    "scan:watch": "tsx src/run-travel-scan-watch.ts",
+    "data:aggregate": "tsx src/run-travel-scan.ts && tsx src/run-collection-status.ts",
+    "optional:push:notion": "tsx src/run-push-notion.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "scan:sample": "tsx src/run-travel-scan-sample.ts"
@@ -32,6 +36,10 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
+    "@notionhq/client": "^5.20.0",
+    "chalk": "^5.6.2",
+    "consola": "^3.4.2",
     "dotenv": "^17.4.2"
-  }
+  },
+  "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319"
 }

@@ -9,6 +9,7 @@ describe('collectLastminuteOffersFromChromeMcpSearchExports', () => {
           countryCode: 'GR',
           origin: 'CGN',
           destination: 'TAG_CRETA',
+          page: 1,
           dateFrom: '2026-06-05',
           dateTo: '2026-06-15',
           adults: 2,
@@ -31,6 +32,7 @@ describe('collectLastminuteOffersFromChromeMcpSearchExports', () => {
       },
     ], {
       maxRawCardsPerSearch: 20,
+      maxSearchOffers: 200,
       maxPricePerPerson: 700,
       maxPriceTotal: 1400,
       minNights: 7,

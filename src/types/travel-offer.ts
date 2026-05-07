@@ -55,11 +55,32 @@ export interface ScanMeta {
 }
 
 /**
+ * Diagnostics for an offline aggregation pass (no live Chrome MCP calls).
+ */
+export interface OfferAggregation {
+  /** ISO timestamp when `offers.json` was assembled from on-disk exports. */
+  aggregatedAt: string
+  /** Root directory that supplied `discovery/` and `search/` JSON files. */
+  chromeMcpExportDir: string
+  discoveryJsonFiles: number
+  searchJsonFiles: number
+  /** Extra JSON blobs merged in (e.g. legacy `chrome-mcp-export.json`). */
+  standaloneSearchExports: number
+  rawCardRows: number
+  rejectedRows: number
+  /** Count written after filters, dedupe, and `maxOffers` cap. */
+  offersWritten: number
+  /** True when any destination in a URL-only export used `fallbackCountryCode` (see notes). */
+  usedFallbackCountryCode: boolean
+}
+
+/**
  * Serialized output shape written to `output/offers.json`.
  */
 export interface OfferOutput {
   meta: ScanMeta
   offers: TravelOffer[]
+  aggregation?: OfferAggregation
 }
 
 /**
@@ -68,6 +89,7 @@ export interface OfferOutput {
 export interface EnvConfig {
   origin: string
   countryCodes: string[]
+  destinationSeeds: DestinationSeed[]
   vacationStart: string
   vacationEnd: string
   preferredStart: string
@@ -80,12 +102,23 @@ export interface EnvConfig {
   maxPricePerPerson: number
   searchMode: 'DP'
   sort: 'price_asc' | 'recommended'
+  /** Global cap applied to final `offers.json` output. */
   maxOffers: number
+  /** Per-search cap applied before merge/dedupe across searches. */
+  maxSearchOffers: number
   maxRawCardsPerSearch: number
   seed: string
   source: 'csw'
   businessProfileId: string
   bfSubSource: string
+}
+
+/**
+ * Seed input for direct search job generation.
+ */
+export interface DestinationSeed {
+  countryCode: string
+  destination: string
 }
 
 /**
@@ -125,6 +158,7 @@ export interface SearchJob {
   countryCode: string
   origin: string
   destination: string
+  page: number
   dateFrom: string
   dateTo: string
   adults: number
@@ -169,7 +203,14 @@ export interface ChromeMcpSearchCardExport {
  */
 export interface ChromeMcpSearchExport {
   job: SearchJob
-  cards: readonly ChromeMcpSearchCardExport[]
+  /** Omitted or empty in some exports; treated as no cards. */
+  cards?: readonly ChromeMcpSearchCardExport[]
+  pagination?: {
+    currentPage: number
+    totalPages?: number | null
+    hasNextPage?: boolean | null
+  } | null
+  stopReason?: 'budget-stop' | 'no-next-page' | null
 }
 
 /**
@@ -177,5 +218,5 @@ export interface ChromeMcpSearchExport {
  */
 export interface RejectedOffer {
   offer: TravelOffer
-  reason: 'missing-offer-url' | 'missing-total-price' | 'price-total-too-high' | 'price-per-person-too-high' | 'nights-out-of-range' | 'missing-flight' | 'duplicate'
+  reason: 'missing-offer-url' | 'missing-total-price' | 'price-total-too-high' | 'price-per-person-too-high' | 'nights-out-of-range' | 'missing-flight' | 'duplicate' | 'per-search-cap'
 }

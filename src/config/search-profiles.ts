@@ -1,8 +1,6 @@
-import { buildDiscoveryUrl } from '../collectors/lastminute-url-builder.js'
+import { buildSearchUrl } from '../collectors/lastminute-url-builder.js'
 import type {
   ChromeMcpDiscoveryExport,
-  DateRange,
-  DiscoveryJob,
   EnvConfig,
   ScanMeta,
   SearchJob,
@@ -10,100 +8,57 @@ import type {
 import { computeMaxTotalPrice, runtimeParams } from './runtime-params.js'
 
 /**
- * Adds days to an ISO date without leaking local timezone behavior into job generation.
+ * Builds direct page=1 search jobs from configured destination seeds.
+ *
+ * Minimal mode intentionally uses the preferred date window directly
+ * (`LM_PREFERRED_START` -> `LM_PREFERRED_END`) instead of the vacation matrix.
  */
-function addDays(isoDate: string, days: number): string {
-  const date = new Date(`${isoDate}T00:00:00Z`)
-  date.setUTCDate(date.getUTCDate() + days)
-  return date.toISOString().slice(0, 10)
-}
-
-/**
- * Converts an ISO date into an integer day for stable comparisons.
- */
-function dateToEpochDay(isoDate: string): number {
-  return Math.floor(new Date(`${isoDate}T00:00:00Z`).getTime() / 86400000)
-}
-
-function compareIsoDate(a: string, b: string): number {
-  return dateToEpochDay(a) - dateToEpochDay(b)
-}
-
-/**
- * Builds the prioritized matrix of travel windows used for discovery and search jobs.
- */
-export function generateDateRanges(config: EnvConfig): DateRange[] {
-  const ranges: DateRange[] = []
-  const latestStart = addDays(config.vacationEnd, -config.minNights)
+export function generateSearchJobsFromDestinationSeeds(config: EnvConfig): SearchJob[] {
+  const jobs: SearchJob[] = []
   const seen = new Set<string>()
-  const candidateNights = config.nightCandidates.length > 0 ? config.nightCandidates : [config.minNights]
 
-  for (let cursor = config.vacationStart; compareIsoDate(cursor, latestStart) <= 0; cursor = addDays(cursor, 1)) {
-    for (const nights of candidateNights) {
-      const dateTo = addDays(cursor, nights)
-      if (compareIsoDate(dateTo, config.vacationEnd) > 0) {
-        continue
-      }
+  for (const seed of config.destinationSeeds) {
+    const key = [
+      seed.countryCode,
+      config.origin,
+      seed.destination,
+      config.preferredStart,
+      config.preferredEnd,
+    ].join('|')
 
-      const key = `${cursor}|${dateTo}`
-      if (seen.has(key)) {
-        continue
-      }
-
-      seen.add(key)
-      ranges.push({
-        dateFrom: cursor,
-        dateTo,
-        nights,
-        isPreferred: compareIsoDate(cursor, config.preferredStart) >= 0 && compareIsoDate(cursor, config.preferredEnd) <= 0,
-      })
+    if (seen.has(key)) {
+      continue
     }
+
+    seen.add(key)
+    jobs.push({
+      countryCode: seed.countryCode,
+      origin: config.origin,
+      destination: seed.destination,
+      page: 1,
+      dateFrom: config.preferredStart,
+      dateTo: config.preferredEnd,
+      adults: config.adults,
+      rooms: config.rooms,
+      searchMode: config.searchMode,
+      sort: config.sort,
+      source: config.source,
+      businessProfileId: config.businessProfileId,
+      bfSubSource: config.bfSubSource,
+      seed: config.seed,
+      pageType: 'search',
+    })
   }
 
-  return ranges.sort((a, b) => {
-    if (a.isPreferred !== b.isPreferred) {
-      return a.isPreferred ? -1 : 1
-    }
-    if (a.dateFrom !== b.dateFrom) {
-      return compareIsoDate(a.dateFrom, b.dateFrom)
-    }
-    return a.nights - b.nights
+  return jobs.sort((a, b) => {
+    if (a.countryCode !== b.countryCode) return a.countryCode.localeCompare(b.countryCode)
+    return a.destination.localeCompare(b.destination)
   })
 }
 
 /**
- * Expands the configured country list and date matrix into country-level discovery jobs.
- */
-export function generateDiscoveryJobs(config: EnvConfig): DiscoveryJob[] {
-  const dateRanges = generateDateRanges(config)
-  const jobs: DiscoveryJob[] = []
-
-  for (const countryCode of config.countryCodes) {
-    for (const range of dateRanges) {
-      jobs.push({
-        countryCode,
-        origin: config.origin,
-        destination: countryCode,
-        dateFrom: range.dateFrom,
-        dateTo: range.dateTo,
-        adults: config.adults,
-        rooms: config.rooms,
-        searchMode: config.searchMode,
-        sort: 'recommended',
-        source: config.source,
-        businessProfileId: config.businessProfileId,
-        bfSubSource: config.bfSubSource,
-        seed: config.seed,
-        pageType: 'searchDestinations',
-      })
-    }
-  }
-
-  return jobs
-}
-
-/**
- * Turns discovery exports into deduplicated hotel search jobs for concrete destinations.
+ * Legacy helper: turns discovery exports into deduplicated hotel search jobs.
+ * Kept for backward compatibility with existing exports/tools.
  */
 export function generateSearchJobsFromDiscoveryExports(exports: ChromeMcpDiscoveryExport[], config: EnvConfig): SearchJob[] {
   const jobs: SearchJob[] = []
@@ -128,6 +83,7 @@ export function generateSearchJobsFromDiscoveryExports(exports: ChromeMcpDiscove
         countryCode: exportItem.job.countryCode,
         origin: exportItem.job.origin,
         destination: target.destinationCode,
+        page: 1,
         dateFrom: exportItem.job.dateFrom,
         dateTo: exportItem.job.dateTo,
         adults: exportItem.job.adults,
@@ -169,12 +125,12 @@ export const scanMeta: ScanMeta = {
   runSourcePageType: 'search',
 }
 
-export const discoveryJobs = generateDiscoveryJobs(runtimeParams)
+export const searchJobs = generateSearchJobsFromDestinationSeeds(runtimeParams)
 
 /**
- * Convenience structure for manual Chrome-MCP discovery runs.
+ * Convenience structure for manual Chrome-MCP search runs.
  */
-export const discoveryJobUrls = discoveryJobs.map(job => ({
+export const searchJobUrls = searchJobs.map(job => ({
   job,
-  url: buildDiscoveryUrl(job),
+  url: buildSearchUrl(job),
 }))

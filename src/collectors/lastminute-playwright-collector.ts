@@ -13,6 +13,7 @@ import type {
  */
 export interface CollectorOptions {
   maxRawCardsPerSearch: number
+  maxSearchOffers: number
   maxPricePerPerson: number
   maxPriceTotal: number
   minNights: number
@@ -76,7 +77,9 @@ function normalizeExportCards(searchExport: ChromeMcpSearchExport, job: SearchJo
   const collectedAt = new Date().toISOString()
   const searchUrl = buildSearchUrl(job)
 
-  return searchExport.cards
+  const cards = searchExport.cards ?? []
+
+  return cards
     .slice(0, maxRawCardsPerSearch)
     .map((card) => {
       const offer = normalizeLastminuteOffer(card, job, collectedAt)
@@ -100,6 +103,7 @@ export function collectLastminuteOffersFromChromeMcpSearchExports(
 
   for (const searchExport of searchExports) {
     const normalized = normalizeExportCards(searchExport, searchExport.job, options.maxRawCardsPerSearch)
+    let acceptedForSearch = 0
 
     for (const offer of normalized) {
       const reason = getOfferRejectionReason(offer, options)
@@ -108,7 +112,13 @@ export function collectLastminuteOffersFromChromeMcpSearchExports(
         continue
       }
 
+      if (acceptedForSearch >= options.maxSearchOffers) {
+        rejectedOffers.push({ offer, reason: 'per-search-cap' })
+        continue
+      }
+
       offers.push(offer)
+      acceptedForSearch += 1
     }
   }
 

@@ -1,18 +1,21 @@
 import process from 'node:process'
-import { discoveryJobUrls, generateDateRanges } from './config/search-profiles.js'
+import { cleanChromeMcpSearchDir } from './cli/clean-chrome-mcp-search-dir.js'
+import { logSkillNextSteps, pipelineLogger } from './cli/pipeline-log.js'
+import { searchJobUrls } from './config/search-profiles.js'
 import { writeJsonFile } from './output/write-json.js'
-import { runtimeParams } from './config/runtime-params.js'
 
 /**
- * Generates the date matrix and discovery URL list consumed by the manual Chrome-MCP workflow.
+ * Generates the direct page=1 search URL list consumed by the manual Chrome-MCP workflow.
  */
 async function run(): Promise<void> {
-  await writeJsonFile('output/date-matrix.json', generateDateRanges(runtimeParams))
-  await writeJsonFile('output/discovery-jobs.json', discoveryJobUrls)
-  console.log(`Discovery jobs generated: ${discoveryJobUrls.length}`)
+  cleanChromeMcpSearchDir(process.env)
+  await writeJsonFile('output/search-jobs.json', searchJobUrls.map(item => item.job))
+  await writeJsonFile('output/search-job-urls.json', searchJobUrls)
+  pipelineLogger.info(`Search jobs generated: ${searchJobUrls.length}`)
+  logSkillNextSteps('jobs')
 }
 
 run().catch((error: unknown) => {
-  console.error('Job generation failed', error)
+  pipelineLogger.error('Job generation failed', error)
   process.exit(1)
 })

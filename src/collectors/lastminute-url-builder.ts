@@ -18,6 +18,9 @@ function setCommonParams(url: URL, job: DiscoveryJob | SearchJob): void {
   url.searchParams.set('businessProfileId', job.businessProfileId)
   url.searchParams.set('bfSubSource', job.bfSubSource)
   url.searchParams.set('seed', job.seed)
+  if (job.pageType === 'search') {
+    url.searchParams.set('page', String((job as SearchJob).page))
+  }
 }
 
 /**
