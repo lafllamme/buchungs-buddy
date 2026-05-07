@@ -88,3 +88,24 @@ export function buildSearchPageJobUrls(jobs: readonly SearchPageJob[]): Array<{ 
   return jobs.map(job => ({ job, url: buildSearchUrl(job) }))
 }
 
+/**
+ * Host-side hint when the browser payload omitted `pagination`.
+ * Reads only the `page` query from a lastminute search URL; `hasNextPage` stays `null` (unknown) because
+ * list UI often does not match generic `a[href*="page="]` heuristics — prefer explicit `pagination` from
+ * a small `evaluate_script` or URL-based paging (`page` + same `searchId` / `vcSearchId` when present).
+ */
+export function paginationProbeFromLastminuteSearchUrl(urlString: string): NonNullable<ChromeMcpSearchExport['pagination']> {
+  let currentPage = 1
+  try {
+    const u = new URL(urlString)
+    const raw = u.searchParams.get('page')
+    if (raw != null && raw !== '') {
+      const n = Math.floor(Number(raw))
+      if (Number.isFinite(n) && n > 0) currentPage = n
+    }
+  } catch {
+    // keep 1
+  }
+  return { currentPage, totalPages: null, hasNextPage: null }
+}
+

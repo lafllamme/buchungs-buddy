@@ -198,3 +198,41 @@ export function loadEnvConfig(env: Record<string, string | undefined> = process.
     bfSubSource: requireEnv(env, 'LM_BF_SUB_SOURCE'),
   }
 }
+
+/**
+ * Whether each `npm run scan` also writes a versioned copy under the archive directory.
+ * Default: on (unset). Set `LM_ARCHIVE_OFFERS_JSON=0` (or `false` / `no`) to disable.
+ */
+export function isLmArchiveOffersJsonEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.LM_ARCHIVE_OFFERS_JSON?.trim().toLowerCase()
+  if (raw === '0' || raw === 'false' || raw === 'no') {
+    return false
+  }
+  return true
+}
+
+/**
+ * Directory for versioned `offers-*.json` snapshots (repo-relative or absolute).
+ */
+export function lmArchiveOffersDir(env: Record<string, string | undefined> = process.env): string {
+  return env.LM_ARCHIVE_OFFERS_DIR?.trim() || 'output/history'
+}
+
+/**
+ * When archiving is on, also write one snapshot per distinct `TravelOffer.countryCode`.
+ * Default: off. Set `LM_ARCHIVE_OFFERS_PER_COUNTRY=1` (or `true` / `yes`) to enable.
+ */
+export function isLmArchiveOffersPerCountryEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.LM_ARCHIVE_OFFERS_PER_COUNTRY?.trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes'
+}
+
+/**
+ * When set to 1/true/yes, `npm run scan` skips writing `output/discovery.json` (search-only runs
+ * only emit empty discovery arrays there; jobs already live in `output/search-job-urls.json`).
+ */
+export function isLmSkipDiscoveryJsonWrite(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.LM_SKIP_DISCOVERY_JSON?.trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes'
+}
+

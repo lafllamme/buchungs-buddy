@@ -4,9 +4,16 @@ import { Client } from '@notionhq/client'
 import process from 'node:process'
 import { pipelineLogger } from './cli/pipeline-log.js'
 import { loadNotionPushEnv } from './config/notion-env.js'
+import { dedupeOffersByBuddyId, planInsertOnlyOffers, readFirstRichTextPlainText } from './notion/import-offers.js'
 import { mapTravelOfferToNotionProperties } from './notion/map-offer.js'
 import { buildInitialDataSourceProperties, NOTION_PROP, REQUIRED_EXISTING_DB_PROPS } from './notion/schema.js'
-import type { OfferOutput } from './types/travel-offer.js'
+import {
+  findChildDatabaseByTitle,
+  findChildPageByTitle,
+  HUB_PAGE_TITLE,
+  OFFERS_DATABASE_TITLE,
+} from './notion/hub-discovery.js'
+import type { OfferOutput, TravelOffer } from './types/travel-offer.js'
 
 loadDotenv({ quiet: true })
 
@@ -19,15 +26,47 @@ function pickBatchId(payload: OfferOutput): string {
 }
 
 function buildHubMarkdown(payload: OfferOutput, batchId: string): string {
-  const { meta, offers, aggregation } = payload
+  const { meta } = payload
   const lines: string[] = [
-    '# Urlaubsplanung (Buchungs-Buddy)',
+    '# Urlaubsangebot (Buchungs-Buddy)',
     '',
-    `**Import batch:** ${batchId}`,
-    `**Angebote in diesem Lauf:** ${offers.length}`,
+    'Diese Seite bleibt dauerhaft bestehen. Die Tabelle **Buchungs Buddy** wird laufend erweitert (insert-only via `Buddy id`).',
     '',
-    '## Suchparameter',
+    '## Session-Kontext',
     '',
+    `- **Parent-Seite:** ${HUB_PAGE_TITLE}`,
+    `- **Aktueller Batch:** ${batchId}`,
+    `- **Abflug:** ${meta.origin}`,
+    `- **Länder:** ${meta.countryCodes.join(', ')}`,
+    '',
+    '## Import-Historie',
+    '',
+    'Jeder Lauf wird unten mit Batch, Parametern und Ergebnissen angehängt.',
+  ]
+
+  return lines.join('\n')
+}
+
+interface ImportRunStats {
+  total: number
+  unique: number
+  inserted: number
+  skippedExisting: number
+  failed: number
+}
+
+function buildRunHistorySection(payload: OfferOutput, batchId: string, stats: ImportRunStats): string {
+  const now = new Date().toISOString()
+  const { meta, aggregation } = payload
+  const lines: string[] = [
+    '',
+    '---',
+    '',
+    `### Lauf ${now}`,
+    '',
+    `- **Last updated:** ${now}`,
+    `- **Last batch:** ${batchId}`,
+    `- **Offers in this run:** total=${stats.total}, unique=${stats.unique}, inserted=${stats.inserted}, skipped_existing=${stats.skippedExisting}, failed=${stats.failed}`,
     `- **Abflug:** ${meta.origin}`,
     `- **Länder:** ${meta.countryCodes.join(', ')}`,
     `- **Urlaubsfenster:** ${meta.vacationStart} → ${meta.vacationEnd}`,
@@ -35,37 +74,23 @@ function buildHubMarkdown(payload: OfferOutput, batchId: string): string {
     `- **Nächte:** ${meta.minNights}–${meta.maxNights}`,
     `- **Budget p.P.:** ${meta.maxPricePerPerson} € · **Max. Gesamt:** ${meta.maxTotalPrice} €`,
     `- **Max. Angebote (Cap):** ${meta.maxOffers}`,
-    '',
   ]
 
   if (aggregation) {
     lines.push(
-      '## Aggregation (lokal)',
-      '',
       `- **Aggregiert:** ${aggregation.aggregatedAt}`,
-      `- **Export-Root:** ${aggregation.chromeMcpExportDir}`,
-      `- **Discovery-Dateien:** ${aggregation.discoveryJsonFiles}`,
       `- **Search-Dateien:** ${aggregation.searchJsonFiles}`,
-      `- **Standalone-Exports:** ${aggregation.standaloneSearchExports}`,
       `- **Roh-Karten:** ${aggregation.rawCardRows}`,
       `- **Abgelehnte Zeilen:** ${aggregation.rejectedRows}`,
-      `- **Fallback-Land (URL-Export):** ${aggregation.usedFallbackCountryCode ? 'ja' : 'nein'}`,
-      '',
     )
   }
-
-  lines.push(
-    '---',
-    '',
-    'Unten: **gefilterte Ansicht** nur für diesen Import (sofern verknüpfte Datenbank genutzt wird). Vollständige Tabelle mit allen Importen findest du in der verknüpften Datenbank.',
-  )
 
   return lines.join('\n')
 }
 
-function assertExistingDatabaseSchema(db: { properties?: Record<string, { name?: string }> }): void {
+function assertExistingDatabaseSchema(properties: Record<string, { name?: string }> | undefined): void {
   const names = new Set<string>()
-  for (const def of Object.values(db.properties ?? {})) {
+  for (const def of Object.values(properties ?? {})) {
     if (def?.name) {
       names.add(def.name)
     }
@@ -73,10 +98,112 @@ function assertExistingDatabaseSchema(db: { properties?: Record<string, { name?:
   const missing = REQUIRED_EXISTING_DB_PROPS.filter(p => !names.has(p))
   if (missing.length > 0) {
     throw new TypeError(
-      `NOTION_OFFERS_DATABASE_ID: database is missing properties: ${missing.join(', ')}. `
-      + 'Create the offers DB once without NOTION_OFFERS_DATABASE_ID, or add these columns in Notion.',
+      `Offers database is missing properties: ${missing.join(', ')}. `
+      + 'Please keep the existing "Buchungs Buddy" schema or let the script create it once.',
     )
   }
+}
+
+async function ensureHubPage(
+  notion: Client,
+  parentPageId: string,
+  payload: OfferOutput,
+  batchId: string,
+): Promise<{ id: string }> {
+  const existing = await findChildPageByTitle(notion, parentPageId, HUB_PAGE_TITLE)
+  if (existing) {
+    pipelineLogger.info(`Using existing hub page: ${existing.id}`)
+    return { id: existing.id }
+  }
+
+  const created = await notion.pages.create({
+    parent: { type: 'page_id', page_id: parentPageId },
+    properties: {
+      title: {
+        type: 'title',
+        title: [{ type: 'text', text: { content: HUB_PAGE_TITLE } }],
+      },
+    },
+    markdown: buildHubMarkdown(payload, batchId),
+  })
+
+  pipelineLogger.success(`Created hub page: ${created.id}`)
+  return { id: created.id }
+}
+
+async function appendRunHistoryToHubPage(
+  notion: Client,
+  hubPageId: string,
+  payload: OfferOutput,
+  batchId: string,
+  stats: ImportRunStats,
+): Promise<void> {
+  const content = buildRunHistorySection(payload, batchId, stats)
+  await notion.pages.updateMarkdown({
+    page_id: hubPageId,
+    type: 'insert_content',
+    insert_content: {
+      content,
+    },
+  })
+  pipelineLogger.info(`Hub run history appended (${batchId})`)
+}
+
+async function ensureOffersDatabase(
+  notion: Client,
+  hubPageId: string,
+  batchId: string,
+): Promise<{ databaseId: string, dataSourceId: string }> {
+  const existing = await findChildDatabaseByTitle(notion, hubPageId, OFFERS_DATABASE_TITLE)
+  if (existing) {
+    const db = await notion.databases.retrieve({ database_id: existing.id })
+    if (!('data_sources' in db) || !db.data_sources?.[0]?.id) {
+      throw new TypeError('Could not read data_sources from existing offers database.')
+    }
+    const dataSourceId = db.data_sources[0].id
+    const dataSource = await notion.dataSources.retrieve({ data_source_id: dataSourceId })
+    assertExistingDatabaseSchema(dataSource.properties as Record<string, { name?: string }> | undefined)
+    pipelineLogger.info(`Using existing offers database: ${existing.id}`)
+    return { databaseId: existing.id, dataSourceId }
+  }
+
+  const created = await notion.databases.create({
+    parent: { type: 'page_id', page_id: hubPageId },
+    title: [{ type: 'text', text: { content: OFFERS_DATABASE_TITLE } }],
+    initial_data_source: {
+      properties: buildInitialDataSourceProperties(batchId) as never,
+    },
+  })
+
+  pipelineLogger.success(`Created offers database: ${created.id}`)
+  if (!('data_sources' in created) || !created.data_sources?.[0]?.id) {
+    throw new TypeError('Database create response missing data_sources[0].id')
+  }
+  return { databaseId: created.id, dataSourceId: created.data_sources[0].id }
+}
+
+async function loadExistingBuddyIds(notion: Client, dataSourceId: string): Promise<Set<string>> {
+  const ids = new Set<string>()
+  let cursor: string | undefined
+
+  do {
+    const page = await notion.dataSources.query({
+      data_source_id: dataSourceId,
+      page_size: 100,
+      start_cursor: cursor,
+    })
+
+    for (const row of page.results as Array<{ properties?: Record<string, unknown> }>) {
+      const buddyId = readFirstRichTextPlainText(row.properties?.[NOTION_PROP.buddyId])
+      if (buddyId) {
+        ids.add(buddyId)
+      }
+    }
+
+    cursor = page.has_more ? page.next_cursor ?? undefined : undefined
+  } while (cursor)
+
+  return ids
 }
 
 async function run(): Promise<void> {
@@ -89,98 +216,72 @@ async function run(): Promise<void> {
 
   const batchId = pickBatchId(payload)
   const notion = new Client({ auth: env.token })
-  const hubTitle = `Urlaub ${payload.meta.preferredStart}–${payload.meta.preferredEnd} · Planung`
+  pipelineLogger.info(`Insert-only import started (${payload.offers.length} offers, batch ${batchId})`)
 
-  const hub = await notion.pages.create({
-    parent: { type: 'page_id', page_id: env.planningParentPageId },
-    properties: {
-      title: {
-        type: 'title',
-        title: [{ type: 'text', text: { content: hubTitle } }],
-      },
-    },
-    markdown: buildHubMarkdown(payload, batchId),
-  })
+  const hub = await ensureHubPage(notion, env.planningParentPageId, payload, batchId)
+  const { databaseId, dataSourceId } = await ensureOffersDatabase(notion, hub.id, batchId)
 
-  const hubPageId = hub.id
-  pipelineLogger.info(`Planning hub page: ${hubPageId}`)
+  const existingBuddyIds = await loadExistingBuddyIds(notion, dataSourceId)
+  pipelineLogger.info(`Loaded existing rows: ${existingBuddyIds.size}`)
 
-  let databaseId: string
-  let dataSourceId: string
-
-  if (env.offersDatabaseId) {
-    const existing = await notion.databases.retrieve({ database_id: env.offersDatabaseId })
-    if (!('data_sources' in existing) || !existing.data_sources?.[0]?.id) {
-      throw new TypeError('Could not read data_sources from existing database; check NOTION_OFFERS_DATABASE_ID.')
-    }
-    assertExistingDatabaseSchema(existing as { properties?: Record<string, { name?: string }> })
-    databaseId = existing.id
-    dataSourceId = existing.data_sources[0].id
-
-    await notion.views.create({
-      create_database: {
-        parent: { type: 'page_id', page_id: hubPageId },
-      },
-      data_source_id: dataSourceId,
-      name: 'Angebote · dieser Import',
-      type: 'table',
-      filter: {
-        property: NOTION_PROP.importBatch,
-        select: { equals: batchId },
-      } as never,
-    })
-    pipelineLogger.success('Linked filtered database view created on hub page.')
-  }
-  else {
-    const created = await notion.databases.create({
-      parent: { type: 'page_id', page_id: hubPageId },
-      title: [{ type: 'text', text: { content: 'Last-minute Angebote' } }],
-      initial_data_source: {
-        properties: buildInitialDataSourceProperties(batchId) as never,
-      },
-    })
-
-    if (!('data_sources' in created) || !created.data_sources?.[0]?.id) {
-      throw new TypeError('Database create response missing data_sources[0].id')
-    }
-    databaseId = created.id
-    dataSourceId = created.data_sources[0].id
-    pipelineLogger.success(`New offers database: ${databaseId} (data source ${dataSourceId})`)
-
-    await notion.views.create({
-      database_id: databaseId,
-      data_source_id: dataSourceId,
-      name: 'Dieser Import',
-      type: 'table',
-      filter: {
-        property: NOTION_PROP.importBatch,
-        select: { equals: batchId },
-      } as never,
-    })
-    pipelineLogger.success('Added filtered table view tab on new database.')
+  const deduped = dedupeOffersByBuddyId(payload.offers)
+  if (deduped.duplicateIds.length > 0) {
+    pipelineLogger.warn(
+      `Input contained duplicate Buddy ids; skipped duplicates in payload: ${deduped.duplicateIds.length}`,
+    )
   }
 
-  const offers = payload.offers
+  const plan = planInsertOnlyOffers(deduped.uniqueOffers, existingBuddyIds)
+  const offers = plan.toInsert
+  let inserted = 0
+  let failed = 0
+  const errorSamples: Array<{ buddyId: string, message: string }> = []
   const parallel = 5
+
   for (let i = 0; i < offers.length; i += parallel) {
     const slice = offers.slice(i, i + parallel)
-    await Promise.all(
-      slice.map(offer =>
-        notion.pages.create({
+    await Promise.all(slice.map(async (offer: TravelOffer) => {
+      try {
+        await notion.pages.create({
           parent: { type: 'database_id', database_id: databaseId },
           properties: mapTravelOfferToNotionProperties(offer, batchId) as never,
-        }),
-      ),
-    )
-    if ((i + parallel) % 50 === 0 || i + parallel >= offers.length) {
-      pipelineLogger.info(`Inserted rows ${Math.min(i + parallel, offers.length)} / ${offers.length}`)
-    }
+        })
+        inserted += 1
+      } catch (error) {
+        failed += 1
+        const message = error instanceof Error ? error.message : String(error)
+        if (errorSamples.length < 5) {
+          errorSamples.push({ buddyId: offer.id, message })
+        }
+      }
+    }))
+
+    const done = Math.min(i + parallel, offers.length)
+    pipelineLogger.info(`Batch progress ${done}/${offers.length} · inserted=${inserted} failed=${failed}`)
+
     if (i + parallel < offers.length) {
       await sleep(350)
     }
   }
 
-  pipelineLogger.success(`Notion push done. Batch id: ${batchId}`)
+  if (errorSamples.length > 0) {
+    for (const sample of errorSamples) {
+      pipelineLogger.error(`Failed ${sample.buddyId}: ${sample.message}`)
+    }
+  }
+
+  await appendRunHistoryToHubPage(notion, hub.id, payload, batchId, {
+    total: payload.offers.length,
+    unique: deduped.uniqueOffers.length,
+    inserted,
+    skippedExisting: plan.skippedExisting,
+    failed,
+  })
+
+  pipelineLogger.success(
+    `Notion import done. total=${payload.offers.length} unique=${deduped.uniqueOffers.length} `
+    + `inserted=${inserted} skipped_existing=${plan.skippedExisting} failed=${failed}`,
+  )
 }
 
 run().catch((err: unknown) => {

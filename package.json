@@ -18,9 +18,13 @@
     "scan:watch": "tsx src/run-travel-scan-watch.ts",
     "data:aggregate": "tsx src/run-travel-scan.ts && tsx src/run-collection-status.ts",
     "optional:push:notion": "tsx src/run-push-notion.ts",
+    "optional:notion:table-layout": "tsx src/run-sync-notion-table-layout.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "scan:sample": "tsx src/run-travel-scan-sample.ts"
+    "scan:sample": "tsx src/run-travel-scan-sample.ts",
+    "export:search-json": "tsx src/run-write-search-export.ts",
+    "mcp:decode-export": "node scripts/mcp-decode-export.mjs",
+    "mcp:search-from-b64": "node scripts/mcp-b64-to-search.mjs"
   },
   "keywords": [],
   "author": "",

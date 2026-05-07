@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadEnvConfig } from '../src/config/env.js'
+import { isLmSkipDiscoveryJsonWrite, loadEnvConfig } from '../src/config/env.js'
 import { generateSearchJobsFromDestinationSeeds, generateSearchJobsFromDiscoveryExports } from '../src/config/search-profiles.js'
 import { computeMaxTotalPrice } from '../src/config/runtime-params.js'
 
@@ -48,6 +48,12 @@ describe('env config and job generation', () => {
     expect(jobs.every(job => job.page === 1)).toBe(true)
     expect(jobs.every(job => job.dateFrom === '2026-06-05' && job.dateTo === '2026-06-15')).toBe(true)
     expect(jobs.map(job => job.destination)).toEqual(['ES', 'GR'])
+  })
+
+  it('detects LM_SKIP_DISCOVERY_JSON', () => {
+    expect(isLmSkipDiscoveryJsonWrite({})).toBe(false)
+    expect(isLmSkipDiscoveryJsonWrite({ LM_SKIP_DISCOVERY_JSON: '1' })).toBe(true)
+    expect(isLmSkipDiscoveryJsonWrite({ LM_SKIP_DISCOVERY_JSON: 'yes' })).toBe(true)
   })
 
   it('supports legacy LM_MAX_OFFERS fallback for overall cap', () => {

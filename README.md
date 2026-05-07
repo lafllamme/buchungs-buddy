@@ -4,7 +4,7 @@ BuchungsBuddy ist ein deterministischer TypeScript-Collector für Lastminute-Pau
 
 ## Schnellstart (Chrome MCP)
 
-Der produktive Pfad ist: **Konfiguration in `.env`** → **Jobs/URLs erzeugen** → **Seiten per Chrome DevTools MCP (oder manuell) laden und JSON-Exports speichern** → **Scan aggregiert nach `output/offers.json`**.
+Der produktive Pfad ist: **Konfiguration in `.env`** → **Jobs/URLs erzeugen** → **Seiten per Chrome DevTools MCP (oder manuell) laden und JSON-Exports speichern** → **Scan schreibt `output/offers.json`** und standardmäßig eine **versionierte Kopie** unter `output/history/offers-*.json` (abschaltbar: `LM_ARCHIVE_OFFERS_JSON=0`).
 
 ```bash
 npm install
@@ -17,7 +17,8 @@ npm run scan           # oder: npm run scan:watch
 Playwright ist **nicht** der Standard-Collector; `npm run scan` liest nur lokale MCP-Exporte. Details: [Runbook](./docs/runbook.md) und [Skill](./skills/travel-deal-collector/SKILL.md).
 
 ## Ergebnis
-- `output/offers.json`
+- `output/offers.json` — stabiler Pfad
+- `output/history/offers-*.json` — Snapshot pro Scan-Lauf (optional aus)
 
 ## Dokumentation
 - [Docs Index](./docs/index.md)

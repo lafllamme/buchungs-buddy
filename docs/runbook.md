@@ -5,6 +5,21 @@
 npm install
 ```
 
+## Happy path (End-to-End)
+
+One linear chain from config to Notion:
+
+1. **Configure** `.env` (`LM_*`, `CHROME_MCP_EXPORT_DIR` if needed) — see [Inputparameter setzen](#inputparameter-setzen).
+2. **Generate search jobs:** `npm run jobs` → open URLs from `output/search-job-urls.json`.
+3. **Collect in Chrome (MCP):** On each loaded `pageType=search` results page, run **`evaluate_script`** in the tab (not snapshot-only) so each card includes **`starsFromSun`** (DOM: count sun/star images per hotel card). Copy-paste pattern: [`skills/travel-deal-collector/SKILL.md`](../skills/travel-deal-collector/SKILL.md) (Hotel-Karten snippet).
+4. **Write disk exports:** Pipe MCP JSON to `npm run export:search-json -- --out output/chrome-mcp/search/<name>.json` (or `npm run mcp:search-from-b64` for large Base64 payloads).
+5. **Aggregate:** `npm run scan` → `output/offers.json` (+ `output/rejected-offers.json`; optional `output/discovery.json` stub unless `LM_SKIP_DISCOVERY_JSON=1`).
+6. **Notion (optional):** `NOTION_TOKEN` + `NOTION_PLANNING_PARENT_PAGE_ID` → `npm run optional:push:notion`; optional column widths: `npm run optional:notion:table-layout`.
+
+**Stars smoke test (ohne Live-Browser):** `mkdir -p /tmp/bb-stars/search && pnpm run export:search-json -- --input test/fixtures/chrome-mcp-partial-stars-sample.json --out /tmp/bb-stars/search/page.json && CHROME_MCP_EXPORT_DIR=/tmp/bb-stars pnpm run scan` — in `output/offers.json` sollten die importierten Zeilen **`stars`** gesetzt haben (Katalog-Skripte mit `starsFromSun`).
+
+**Important:** `scripts/mcp-snapshot-to-search-json.mjs` builds cards from a **snapshot** only and sets **`starsFromSun: null`** — it does **not** replace step 3 for star category.
+
 ## Inputparameter setzen
 Zentrale Stellen:
 - `.env`
@@ -32,6 +47,7 @@ Legacy/no-op in minimal mode:
 MCP / Exporte:
 - `CHROME_MCP_EXPORT_DIR` — Root (Standard `output/chrome-mcp`); Search-JSON liegt in `…/search/`
 - `LM_SKIP_CLEAN_CHROME_MCP_SEARCH=1` — kein Löschen alter `search/*.json` bei `npm run jobs` / `jobs:search`
+- `LM_SKIP_DISCOVERY_JSON=1` — kein Schreiben von `output/discovery.json` bei `npm run scan` (nur Stub ohne Discovery-Pipeline)
 
 ## Search-Jobs erzeugen (direkt, ohne Discovery)
 ```bash
@@ -90,8 +106,10 @@ CHROME_MCP_INCLUDE_STANDALONE=1 npm run scan
 ```
 
 ## Ergebnis
-- `output/offers.json`
-- `output/discovery.json`
+- `output/offers.json` — stabiler Pfad für Skripte / Notion-Default
+- `output/history/offers-*.json` — optional versionierte Kopie pro Scan-Lauf (Standard: **an**; `LM_ARCHIVE_OFFERS_JSON=0` abschalten, z. B. bei `scan:watch`; Verzeichnis via `LM_ARCHIVE_OFFERS_DIR`)
+- `output/history/offers-CC-*.json` — optional **pro ISO-Land** (`TravelOffer.countryCode`), nur wenn Archiv **an** und `LM_ARCHIVE_OFFERS_PER_COUNTRY=1`; Inhalt ist Teilmenge nach **globalem** `maxOffers`-Cap (kein eigenes Budget pro Land)
+- `output/discovery.json` — optional (Stub: leere Discovery-Listen + generierte Search-Jobs); weglassen mit `LM_SKIP_DISCOVERY_JSON=1`
 - `output/rejected-offers.json`
 - Enthält u. a. `ratingScore`, `ratingText`, `reviewCount`, `stars`.
 
@@ -107,17 +125,16 @@ CHROME_MCP_INCLUDE_STANDALONE=1 npm run scan
 2. `npm run jobs`
 3. Search-Exports per MCP sammeln + Pagination
 4. `npm run scan` oder während des Sammelns `npm run scan:watch`
-5. `output/offers.json` prüfen
+5. `output/offers.json` prüfen; bei aktivem Archiv zusätzlich den neuesten Eintrag unter `output/history/`
 
 ## Notion (optional Add-on, nicht Kernpipeline)
 
-Voraussetzungen: In Notion eine **Integration** anlegen, den Secret als `NOTION_TOKEN` setzen, und die Integration auf die **Zielseite** (und bei Bedarf auf die spätere Angebotsdatenbank) einladen. Capabilities: Inhalte lesen/schreiben, Datenbanken erstellen.
+Voraussetzungen: In Notion eine **Integration** anlegen, den Secret als `NOTION_TOKEN` setzen, und die Integration auf die **Urlaubsplanung-Parent-Seite** einladen. Capabilities: Inhalte lesen/schreiben, Datenbanken erstellen.
 
 In `.env` (siehe `.env.example`):
 
 - `NOTION_TOKEN` — Integration Secret
-- `NOTION_PLANNING_PARENT_PAGE_ID` — Seite, unter der pro Lauf eine neue **Planungs-Hub-Seite** erzeugt wird
-- Optional `NOTION_OFFERS_DATABASE_ID` — **Empfohlen:** eine dauerhafte Angebotsdatenbank; fehlt die Variable, legt das Skript unter jeder Hub-Seite eine **eigene** Datenbank an. Die Spalten müssen exakt zu den Namen in `src/notion/schema.ts` passen (`NOTION_PROP`).
+- `NOTION_PLANNING_PARENT_PAGE_ID` — Parent-Seite `Urlaubsplanung` (bei dir: `359deadce2f3809686fcf404cf0637b2`)
 - Optional `OFFERS_JSON_PATH` — Standard: `output/offers.json`
 
 Ausführen:
@@ -126,4 +143,9 @@ Ausführen:
 npm run optional:push:notion
 ```
 
-Ablauf: Es wird eine Hub-Seite mit Markdown-Zusammenfassung erzeugt, Angebote als Datenbankzeilen importiert (Import-Batch = `aggregation.aggregatedAt` aus der JSON oder aktueller Zeitstempel), und eine **gefilterte Tabellenansicht** nur für diesen Batch angelegt (verknüpfte Ansicht bei bestehender DB, zusätzlicher View-Tab bei neu angelegter DB).
+Ablauf:
+- Das Skript stellt unter der Parent-Seite eine Seite `Urlaubsangebot` sicher.
+- Darunter wird eine Datenbank `Buchungs Buddy` erstellt (oder wiederverwendet, falls sie bereits existiert).
+- Import ist **insert-only** via `Buddy id`: existierende IDs werden übersprungen, nur fehlende Zeilen werden angelegt.
+- Auf der Hub-Seite wird pro Lauf ein neuer Historienabschnitt angehängt (`last updated`, `last batch`, Run-Ergebnis, Suchparameter).
+- Logs zeigen Batch-Fortschritt und Abschlussstatistik (`inserted`, `skipped_existing`, `failed`).

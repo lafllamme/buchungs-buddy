@@ -2,15 +2,29 @@ import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { logSkillNextSteps, pipelineLogger } from './cli/pipeline-log.js'
+import {
+  isLmArchiveOffersJsonEnabled,
+  isLmArchiveOffersPerCountryEnabled,
+  isLmSkipDiscoveryJsonWrite,
+  lmArchiveOffersDir,
+} from './config/env.js'
 import { scanMeta, searchJobs } from './config/search-profiles.js'
 import { collectLastminuteOffersFromChromeMcpSearchExports } from './collectors/lastminute-playwright-collector.js'
 import { parseSearchJobFromLastminuteUrl } from './collectors/lastminute-url-parser.js'
 import { normalizeSearchJob } from './collectors/search-job.js'
+import {
+  groupOffersByCountry,
+  resolveUniqueArchiveJsonPath,
+  resolveUniqueOffersArchivePath,
+  slugifyAggregatedAtForFilename,
+} from './output/offers-archive.js'
 import { writeJsonFile, writeOffersJson } from './output/write-json.js'
 import { runtimeParams } from './config/runtime-params.js'
 import type {
   ChromeMcpSearchCardExport,
   ChromeMcpSearchExport,
+  OfferAggregation,
+  ScanMeta,
   SearchJob,
 } from './types/travel-offer.js'
 
@@ -162,13 +176,16 @@ async function run(): Promise<void> {
   const rawCardRows = normalizedSearchExports.reduce((acc, item) => acc + (item.cards ?? []).length, 0)
   const aggregatedAt = new Date().toISOString()
 
-  await writeJsonFile('output/discovery.json', {
-    discoveryJobs: [],
-    discoveryExports: [],
-    generatedSearchJobs: sortedSearchJobs,
-  })
+  if (!isLmSkipDiscoveryJsonWrite()) {
+    await writeJsonFile('output/discovery.json', {
+      discoveryJobs: [],
+      discoveryExports: [],
+      generatedSearchJobs: sortedSearchJobs,
+    })
+  }
   await writeJsonFile('output/rejected-offers.json', collectResult.rejectedOffers)
-  await writeOffersJson('output/offers.json', scanMeta, collectResult.offers, {
+
+  const aggregation: OfferAggregation = {
     aggregatedAt,
     chromeMcpExportDir: exportRoot,
     discoveryJsonFiles: 0,
@@ -178,14 +195,40 @@ async function run(): Promise<void> {
     rejectedRows: collectResult.rejectedOffers.length,
     offersWritten: collectResult.offers.length,
     usedFallbackCountryCode,
-  })
+  }
+
+  await writeOffersJson('output/offers.json', scanMeta, collectResult.offers, aggregation)
+
+  let offersArchivePath: string | undefined
+  let offersArchiveCountryPaths: string[] | undefined
+  if (isLmArchiveOffersJsonEnabled()) {
+    const archiveDir = lmArchiveOffersDir()
+    offersArchivePath = await resolveUniqueOffersArchivePath(archiveDir, aggregatedAt)
+    await writeOffersJson(offersArchivePath, scanMeta, collectResult.offers, aggregation)
+
+    if (isLmArchiveOffersPerCountryEnabled()) {
+      const slug = slugifyAggregatedAtForFilename(aggregatedAt)
+      const paths: string[] = []
+      for (const [countryCode, countryOffers] of groupOffersByCountry(collectResult.offers)) {
+        const countryPath = await resolveUniqueArchiveJsonPath(archiveDir, `offers-${countryCode}-${slug}`)
+        const metaCountry: ScanMeta = { ...scanMeta, countryCodes: [countryCode] }
+        const aggregationCountry: OfferAggregation = {
+          ...aggregation,
+          offersWritten: countryOffers.length,
+        }
+        await writeOffersJson(countryPath, metaCountry, countryOffers, aggregationCountry)
+        paths.push(countryPath)
+      }
+      offersArchiveCountryPaths = paths.length > 0 ? paths : undefined
+    }
+  }
 
   pipelineLogger.info(
     `Local exports only (no live browser): ${collectResult.offers.length} offers (cap ${scanMeta.maxOffers}), `
     + `${searchExports.length} search JSON + ${standaloneExports.length} standalone, `
     + `${rawCardRows} raw cards, ${collectResult.rejectedOffers.length} rejected rows.`,
   )
-  logSkillNextSteps('scan')
+  logSkillNextSteps('scan', { offersArchivePath, offersArchiveCountryPaths })
 }
 
 run().catch((error: unknown) => {

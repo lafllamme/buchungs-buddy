@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSearchPageJobUrls, extractMinPricePerPerson, findMissingSearchPages, generateSearchPageJobs, shouldStopForBudget } from '../src/pagination/search-pagination.js'
+import { buildSearchPageJobUrls, extractMinPricePerPerson, findMissingSearchPages, generateSearchPageJobs, paginationProbeFromLastminuteSearchUrl, shouldStopForBudget } from '../src/pagination/search-pagination.js'
 
 describe('search pagination helpers', () => {
   it('extracts min per-person price from card texts', () => {
@@ -60,6 +60,20 @@ describe('search pagination helpers', () => {
 
     const urls = buildSearchPageJobUrls(missing)
     expect(urls[0].url).toContain('page=3')
+  })
+
+  it('paginationProbeFromLastminuteSearchUrl reads page query and leaves next unknown', () => {
+    const u = 'https://booking.lastminute.com/s/x?pageType=search&page=3&destination=GR&origin=CGN&dateFrom=2026-01-01&dateTo=2026-01-08'
+    expect(paginationProbeFromLastminuteSearchUrl(u)).toEqual({
+      currentPage: 3,
+      totalPages: null,
+      hasNextPage: null,
+    })
+    expect(paginationProbeFromLastminuteSearchUrl('not-a-url')).toEqual({
+      currentPage: 1,
+      totalPages: null,
+      hasNextPage: null,
+    })
   })
 })
 

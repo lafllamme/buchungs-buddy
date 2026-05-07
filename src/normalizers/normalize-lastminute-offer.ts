@@ -81,11 +81,33 @@ function parseRating(text: string): { ratingScore: number | null, ratingText: st
 
 /**
  * Prefer explicit Sun-icon counts when present, otherwise fall back to text-based star parsing.
+ *
+ * Many lastminute cards only show category stars as icons (DOM), not in the link `text` —
+ * then callers must pass `starsFromSun` from an in-page script (see travel-deal-collector skill).
  */
 function parseStars(text: string, starsFromSun?: number | null): number | null {
-  if (typeof starsFromSun === 'number' && starsFromSun > 0) return starsFromSun
-  const starMatch = text.match(/\b([1-5])\s*(?:\*|sterne?)\b/i)
-  return starMatch ? Number(starMatch[1]) : null
+  if (typeof starsFromSun === 'number' && starsFromSun > 0) {
+    return starsFromSun
+  }
+
+  const normalized = text.replace(/\s+/g, ' ')
+
+  const starMatch = normalized.match(/\b([1-5])\s*(?:\*|sterne?)\b/i)
+  if (starMatch) {
+    return Number(starMatch[1])
+  }
+
+  const deStars = normalized.match(/([1-5])\s*(?:Sterne|Sternen)\b/i)
+  if (deStars) {
+    return Number(deStars[1])
+  }
+
+  const glyphs = normalized.match(/★|⭐/g)
+  if (glyphs?.length && glyphs.length <= 5) {
+    return glyphs.length
+  }
+
+  return null
 }
 
 /**

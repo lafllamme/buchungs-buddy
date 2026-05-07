@@ -1,0 +1,15 @@
+{
+  "searchUrl": "https://booking.lastminute.com/s/tsx?pageType=search&destination=TAG_RODI&dateFrom=2026-06-05&dateTo=2026-06-15&origin=CGN&searchMode=DP&sort=price_asc&source=csw&bfSubSource=S07HPV10S07RR01&businessProfileId=HOLIDAYSBOOKINGDE&adults=2&seed=dd609e73&page=1",
+  "cards": [
+    {
+      "text": "Panorama Studios\n7.8\n\nGut \n\n· 119 Bewertungen\n\nFaliraki, 1,56 km vom Stadtzentrum entfernt\n\n10 Nächte\nHin- und Rückflug ab Köln-Bonn inklusive\n383 € p. P.",
+      "offerUrl": "https://booking.lastminute.com/s/tsx/264024?pageType=hotelDetail&destination=TAG_RODI&dateFrom=2026-06-05&dateTo=2026-06-15&origin=CGN&searchMode=DP&sort=price_asc&source=csw&bfSubSource=S07HPV10S07RR01&businessProfileId=HOLIDAYSBOOKINGDE&adults=2&seed=dd609e73",
+      "starsFromSun": 3
+    },
+    {
+      "text": "Marianthi Studios Stegna\n10\n\nHervorragend \n\n· 1 Bewertungen\n\nRhodos Stadt, 20 m zum Strand\n\n10 Nächte\nHin- und Rückflug ab Köln-Bonn inklusive\n415 € p. P.",
+      "offerUrl": "https://booking.lastminute.com/s/tsx/10225850?pageType=hotelDetail&destination=TAG_RODI&dateFrom=2026-06-05&dateTo=2026-06-15&origin=CGN&searchMode=DP&sort=price_asc&source=csw&bfSubSource=S07HPV10S07RR01&businessProfileId=HOLIDAYSBOOKINGDE&adults=2&seed=dd609e73",
+      "starsFromSun": 2
+    }
+  ]
+}
